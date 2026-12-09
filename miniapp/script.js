@@ -1,61 +1,118 @@
 
+const tg = window.Telegram?.WebApp || null;
+
+let currentTask = "";
+let currentInventory = [];
+let pendingType = "";
+
 const QUEST_TASKS = [
-    "Розгадай загадку сфінкса біля входу до печери.",
-    "Знайди загублений караван у пустелі.",
-    "Збери п'ять чарівних артефактів.",
-    "Проведи загін через туманний ліс до вежі чаклуна.",
-    "Відкрий печатку на дверях затонулого храму."
+    "Знайди стародавній храм і розгадай його таємницю! 🏛️",
+    "Відшукай загублену карту скарбів! 🗺️",
+    "Перетни чарівний ліс і знайди вихід! 🌲",
+    "Допоможи мандрівнику знайти дорогу додому! 🧭",
+    "Знайди таємничий артефакт у горах! 💎"
 ];
 
 const INVENTORY_POOL = [
-    "Смолоскип",
-    "Мотузка",
-    "Компас",
-    "Зілля лікування",
-    "Карта підземелля",
-    "Сталевий кинджал"
+    "Меч ⚔️",
+    "Щит 🛡️",
+    "Зілля 🧪",
+    "Карта 🗺️",
+    "Смолоскип 🔥",
+    "Компас 🧭"
 ];
 
-const MOOD_PHRASES = [
-    "Сповнений енергії та готовий підкорювати гори!",
-    "Задумливо дивлюся на зоряне небо...",
-    "Трохи втомився біля багаття, але чекаю на похід.",
-    "Сьогодні відчуваю, що нас чекає неймовірна пригода!",
-    "Спокійний і зосереджений. Готовий до будь-яких випробувань!"
+const MOODS = [
+    "Сьогодні провідник сповнений енергії! 🚀",
+    "Провідник у чудовому настрої! 🌟",
+    "Провідник готовий до нових пригод! 🧭",
+    "Сьогодні на нас чекають великі відкриття! 🗺️"
 ];
 
-const questText = document.getElementById("quest-text");
+if (tg) {
+    tg.ready();
+    tg.expand();
+
+    tg.MainButton.hide();
+
+    tg.MainButton.onClick(() => {
+        if (pendingType === "quest" && currentTask) {
+            const data = {
+                type: "quest",
+                task: currentTask
+            };
+
+            tg.sendData(JSON.stringify(data));
+        }
+
+        if (pendingType === "inventory" && currentInventory.length > 0) {
+            const data = {
+                type: "inventory",
+                items: currentInventory
+            };
+
+            tg.sendData(JSON.stringify(data));
+        }
+    });
+}
+
 const questButton = document.getElementById("quest-button");
-const inventoryList = document.getElementById("inventory-list");
+const questText = document.getElementById("quest-text");
+
 const inventoryButton = document.getElementById("inventory-button");
+const inventoryList = document.getElementById("inventory-list");
 
-const moodText = document.getElementById("mood-text");
 const moodButton = document.getElementById("mood-button");
+const moodText = document.getElementById("mood-text");
 
-questButton.addEventListener("click", function () {
-    const randomIndex = Math.floor(Math.random() * QUEST_TASKS.length);
-    questText.textContent = QUEST_TASKS[randomIndex];
+questButton.addEventListener("click", () => {
+    currentTask = QUEST_TASKS[
+        Math.floor(Math.random() * QUEST_TASKS.length)
+    ];
+
+    questText.textContent = currentTask;
+
+    pendingType = "quest";
+
+    if (tg) {
+        tg.MainButton.setText("Надіслати завдання в чат 🚀");
+        tg.MainButton.show();
+    }
 });
 
-inventoryButton.addEventListener("click", function () {
-    const pool = INVENTORY_POOL.slice();
-    const chosenItems = [];
+inventoryButton.addEventListener("click", () => {
+    currentInventory = [];
 
-    while (chosenItems.length < 3) {
-        const randomIndex = Math.floor(Math.random() * pool.length);
-        chosenItems.push(pool.splice(randomIndex, 1)[0]);
+    while (currentInventory.length < 3) {
+        const item = INVENTORY_POOL[
+            Math.floor(Math.random() * INVENTORY_POOL.length)
+        ];
+
+        if (!currentInventory.includes(item)) {
+            currentInventory.push(item);
+        }
     }
 
     inventoryList.innerHTML = "";
 
-    chosenItems.forEach(function (item) {
-        const listItem = document.createElement("li");
-        listItem.textContent = item;
-        inventoryList.appendChild(listItem);
+    currentInventory.forEach((item) => {
+        const li = document.createElement("li");
+        li.textContent = item;
+        inventoryList.appendChild(li);
     });
+
+    pendingType = "inventory";
+
+    if (tg) {
+        tg.MainButton.setText("Надіслати спорядження в чат 🎒");
+        tg.MainButton.show();
+    }
 });
 
-moodButton.addEventListener("click", function () {
-    const randomIndex = Math.floor(Math.random() * MOOD_PHRASES.length);
-    moodText.textContent = MOOD_PHRASES[randomIndex];
+moodButton.addEventListener("click", () => {
+    const mood = MOODS[
+        Math.floor(Math.random() * MOODS.length)
+    ];
+
+    moodText.textContent = mood;
 });
