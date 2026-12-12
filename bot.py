@@ -38,9 +38,18 @@ def get_or_create_user(users_data, message):
             "state": "idle",
             "completed_quests": 0,
             "current_quest": None,
-            "inventory": []
+            "inventory": [],
+            "solved_riddles": 0,
+            "current_riddle": None
         }
-        save_users_data(users_data)
+
+    if "solved_riddles" not in users_data[user_id]:
+        users_data[user_id]["solved_riddles"] = 0
+
+    if "current_riddle" not in users_data[user_id]:
+        users_data[user_id]["current_riddle"] = None
+
+    save_users_data(users_data)
 
     return users_data[user_id]
 
@@ -87,9 +96,22 @@ INVENTORY_POOL = [
 ]
 
 RIDDLES = [
-    "Що має міста, але не має будинків? (Карта)",
-    "Що завжди попереду тебе? (Майбутнє)",
-    "Що можна побачити із заплющеними очима? (Сон)"
+    {
+        "question": "Що має міста, але не має будинків?",
+        "answer": "карта"
+    },
+    {
+        "question": "Що завжди попереду тебе?",
+        "answer": "майбутнє"
+    },
+    {
+        "question": "Що можна побачити із заплющеними очима?",
+        "answer": "сон"
+    },
+    {
+        "question": "Не має ніг, а йде; не має рота, а каже, коли час рушати в дорогу. Що це?",
+        "answer": "годинник"
+    }
 ]
 
 
@@ -196,6 +218,7 @@ def handle_progress(message):
         f"📊 Твій прогрес:\n\n"
         f"Ім'я: {record['first_name']}\n"
         f"Виконано квестів: {record['completed_quests']}\n"
+        f"Розгадано загадок: {record['solved_riddles']}\n"
         f"🎒 Наплічник:\n{items_str}"
     )
 
@@ -204,8 +227,19 @@ def handle_progress(message):
 
 @bot.message_handler(commands=["riddle"])
 def handle_riddle(message):
+    record = get_or_create_user(users_data, message)
+
     riddle = random.choice(RIDDLES)
-    bot.send_message(message.chat.id, f"🧩 Загадка:\n{riddle}")
+
+    record["current_riddle"] = riddle
+    record["state"] = "waiting_for_riddle_answer"
+
+    save_users_data(users_data)
+
+    bot.send_message(
+        message.chat.id,
+        f"🧩 Загадка:\n{riddle['question']}"
+    )
 
 
 @bot.message_handler(commands=["dice"])
@@ -277,6 +311,33 @@ def handle_web_app_data(message):
 @bot.message_handler(func=lambda message: True)
 def handle_any_message(message):
     record = get_or_create_user(users_data, message)
+
+    if (
+        record["state"] == "waiting_for_riddle_answer"
+        and record["current_riddle"]
+    ):
+        user_answer = (message.text or "").strip().lower()
+        correct_answer = record["current_riddle"]["answer"].strip().lower()
+
+        if user_answer == correct_answer:
+            record["solved_riddles"] += 1
+            record["current_riddle"] = None
+            record["state"] = "idle"
+
+            save_users_data(users_data)
+
+            bot.send_message(
+                message.chat.id,
+                f"🎉 Вітаю! Правильна відповідь!\n\n"
+                f"Розгадано загадок загалом: {record['solved_riddles']}"
+            )
+        else:
+            bot.send_message(
+                message.chat.id,
+                "Не зовсім так! Спробуй ще раз або подумай уважніше!"
+            )
+
+        return
 
     if record["state"] == "waiting_for_report" and record["current_quest"]:
         finished_task = record["current_quest"]
