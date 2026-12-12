@@ -10,6 +10,41 @@ MINIAPP_URL = "https://okolesnykuczen.github.io/modul2-telegram-bot/miniapp/inde
 
 bot = telebot.TeleBot(BOT_TOKEN)
 
+USERS_DATA_FILE = "users_data.json"
+
+
+def load_users_data():
+    try:
+        with open(USERS_DATA_FILE, "r", encoding="utf-8") as file:
+            return json.load(file)
+    except FileNotFoundError:
+        return {}
+
+
+def save_users_data(users_data):
+    with open(USERS_DATA_FILE, "w", encoding="utf-8") as file:
+        json.dump(users_data, file, ensure_ascii=False, indent=2)
+
+
+users_data = load_users_data()
+
+
+def get_or_create_user(users_data, message):
+    user_id = str(message.from_user.id)
+
+    if user_id not in users_data:
+        users_data[user_id] = {
+            "first_name": message.from_user.first_name,
+            "state": "idle",
+            "completed_quests": 0,
+            "current_quest": None,
+            "inventory": []
+        }
+        save_users_data(users_data)
+
+    return users_data[user_id]
+
+
 MOOD_REPLIES = {
     "втомився": "Відпочинь трохи, мандрівнику! 🧭",
     "радію": "Чудово! Нехай радість супроводжує тебе! 🌟",
@@ -29,6 +64,7 @@ HELP_TEXT = (
     "/app - відкрити Mini App\n"
     "/quest - отримати завдання\n"
     "/inventory - переглянути інвентар\n"
+    "/progress - переглянути прогрес\n"
     "/riddle - отримати загадку\n"
     "/dice - кинути кубик"
 )
@@ -59,13 +95,26 @@ RIDDLES = [
 
 @bot.message_handler(commands=["start"])
 def handle_start(message):
-    user_name = message.from_user.first_name
+    record = get_or_create_user(users_data, message)
 
-    bot.send_message(
-        message.chat.id,
-        f"Вітаю у світі пригод, {user_name}! 🗺️\n"
-        "Я твій мудрий провідник. Готовий до подорожі? 🧭"
-    )
+    user_name = record["first_name"]
+
+    if record["completed_quests"] > 0 or record["inventory"]:
+        bot.send_message(
+            message.chat.id,
+            f"З поверненням, {user_name}! 🗺️\n"
+            f"Виконано квестів: {record['completed_quests']}\n"
+            f"Предметів у наплічнику: {len(record['inventory'])}\n"
+            "Радий знову бачити тебе, мандрівнику! 🧭"
+        )
+    else:
+        bot.send_message(
+            message.chat.id,
+            f"Вітаю у світі пригод, {user_name}! 🗺️\n"
+            "Я твій мудрий провідник. Готовий до подорожі? 🧭"
+        )
+
+    save_users_data(users_data)
 
 
 @bot.message_handler(commands=["help"])
@@ -98,20 +147,59 @@ def handle_app(message):
 
 @bot.message_handler(commands=["quest"])
 def handle_quest(message):
-    quest = random.choice(QUEST_TASKS)
-    bot.send_message(message.chat.id, f"🗺️ Твоє завдання:\n{quest}")
+    record = get_or_create_user(users_data, message)
+
+    task = random.choice(QUEST_TASKS)
+
+    record["current_quest"] = task
+    record["state"] = "waiting_for_report"
+
+    save_users_data(users_data)
+
+    bot.send_message(
+        message.chat.id,
+        f"🗺️ Твоє завдання:\n{task}\n\n"
+        "Коли виконаєш завдання, надішли мені звіт!"
+    )
 
 
 @bot.message_handler(commands=["inventory"])
 def handle_inventory(message):
-    items = random.sample(INVENTORY_POOL, 3)
+    record = get_or_create_user(users_data, message)
 
-    inventory_text = "🎒 Твій інвентар:\n\n"
+    if record["inventory"]:
+        inventory_text = "\n".join(
+            f"- {item}" for item in record["inventory"]
+        )
+    else:
+        inventory_text = "Твій наплічник поки порожній."
 
-    for item in items:
-        inventory_text += f"- {item}\n"
+    bot.send_message(
+        message.chat.id,
+        f"🎒 Твій інвентар:\n\n{inventory_text}"
+    )
 
-    bot.send_message(message.chat.id, inventory_text)
+
+@bot.message_handler(commands=["progress"])
+def handle_progress(message):
+    record = get_or_create_user(users_data, message)
+
+    if record["inventory"]:
+        items_str = "\n".join(
+            f"- {item}" for item in record["inventory"]
+        )
+    else:
+        items_str = "поки порожньо"
+
+    bot.send_message(
+        message.chat.id,
+        f"📊 Твій прогрес:\n\n"
+        f"Ім'я: {record['first_name']}\n"
+        f"Виконано квестів: {record['completed_quests']}\n"
+        f"🎒 Наплічник:\n{items_str}"
+    )
+
+    save_users_data(users_data)
 
 
 @bot.message_handler(commands=["riddle"])
@@ -135,6 +223,8 @@ def handle_web_app_data(message):
     try:
         payload = json.loads(message.web_app_data.data)
 
+        record = get_or_create_user(users_data, message)
+
         if payload.get("type") == "quest":
             task = payload.get("task", "")
 
@@ -151,12 +241,23 @@ def handle_web_app_data(message):
             if not isinstance(items, list):
                 raise ValueError("Неправильний формат інвентарю")
 
-            inventory_text = "\n• ".join(str(item) for item in items)
+            record["inventory"] = [
+                str(item) for item in items
+            ]
+
+            save_users_data(users_data)
+
+            if record["inventory"]:
+                inventory_text = "\n".join(
+                    f"- {item}" for item in record["inventory"]
+                )
+            else:
+                inventory_text = "Наплічник поки порожній."
 
             bot.send_message(
                 message.chat.id,
-                f"🎒 Провідник отримав твоє спорядження!\n\n"
-                f"• {inventory_text}\n\n"
+                f"🎒 Провідник зберіг твоє спорядження!\n\n"
+                f"{inventory_text}\n\n"
                 "Тепер ти готовий до пригод! 🚀"
             )
 
@@ -175,6 +276,25 @@ def handle_web_app_data(message):
 
 @bot.message_handler(func=lambda message: True)
 def handle_any_message(message):
+    record = get_or_create_user(users_data, message)
+
+    if record["state"] == "waiting_for_report" and record["current_quest"]:
+        finished_task = record["current_quest"]
+
+        record["completed_quests"] += 1
+        record["current_quest"] = None
+        record["state"] = "idle"
+
+        save_users_data(users_data)
+
+        bot.send_message(
+            message.chat.id,
+            f"🎉 Чудова робота!\n"
+            f"Квест виконано:\n{finished_task}\n\n"
+            f"Загалом виконано квестів: {record['completed_quests']}"
+        )
+        return
+
     user_text = (message.text or "").lower()
 
     for mood in MOOD_REPLIES:
