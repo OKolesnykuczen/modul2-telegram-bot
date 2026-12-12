@@ -1,4 +1,3 @@
-
 import telebot
 import random
 import json
@@ -11,6 +10,8 @@ MINIAPP_URL = "https://okolesnykuczen.github.io/modul2-telegram-bot/miniapp/inde
 bot = telebot.TeleBot(BOT_TOKEN)
 
 USERS_DATA_FILE = "users_data.json"
+
+riddle_attempts = {}
 
 
 def load_users_data():
@@ -52,6 +53,15 @@ def get_or_create_user(users_data, message):
     save_users_data(users_data)
 
     return users_data[user_id]
+
+
+def get_guide_title(completed_quests):
+    if completed_quests <= 1:
+        return "Новачок квесту"
+    elif completed_quests <= 4:
+        return "Досвідчений мандрівник"
+    else:
+        return "Легенда серед провідників"
 
 
 MOOD_REPLIES = {
@@ -206,6 +216,8 @@ def handle_inventory(message):
 def handle_progress(message):
     record = get_or_create_user(users_data, message)
 
+    guide_title = get_guide_title(record["completed_quests"])
+
     if record["inventory"]:
         items_str = "\n".join(
             f"- {item}" for item in record["inventory"]
@@ -217,8 +229,9 @@ def handle_progress(message):
         message.chat.id,
         f"📊 Твій прогрес:\n\n"
         f"Ім'я: {record['first_name']}\n"
+        f"🏅 Звання: {guide_title}\n"
         f"Виконано квестів: {record['completed_quests']}\n"
-        f"Розгадано загадок: {record['solved_riddles']}\n"
+        f"Розгадано загадок: {record['solved_riddles']}\n\n"
         f"🎒 Наплічник:\n{items_str}"
     )
 
@@ -228,6 +241,10 @@ def handle_progress(message):
 @bot.message_handler(commands=["riddle"])
 def handle_riddle(message):
     record = get_or_create_user(users_data, message)
+
+    user_id = str(message.from_user.id)
+
+    riddle_attempts[user_id] = 0
 
     riddle = random.choice(RIDDLES)
 
@@ -312,6 +329,8 @@ def handle_web_app_data(message):
 def handle_any_message(message):
     record = get_or_create_user(users_data, message)
 
+    user_id = str(message.from_user.id)
+
     if (
         record["state"] == "waiting_for_riddle_answer"
         and record["current_riddle"]
@@ -320,21 +339,30 @@ def handle_any_message(message):
         correct_answer = record["current_riddle"]["answer"].strip().lower()
 
         if user_answer == correct_answer:
+            attempt_number = riddle_attempts.get(user_id, 0) + 1
+
             record["solved_riddles"] += 1
             record["current_riddle"] = None
             record["state"] = "idle"
+
+            riddle_attempts.pop(user_id, None)
 
             save_users_data(users_data)
 
             bot.send_message(
                 message.chat.id,
-                f"🎉 Вітаю! Правильна відповідь!\n\n"
+                f"🎉 Вітаю! Ти вгадав загадку з {attempt_number}-ї спроби!\n\n"
                 f"Розгадано загадок загалом: {record['solved_riddles']}"
             )
+
         else:
+            riddle_attempts[user_id] = riddle_attempts.get(user_id, 0) + 1
+
             bot.send_message(
                 message.chat.id,
-                "Не зовсім так! Спробуй ще раз або подумай уважніше!"
+                f"❌ Не зовсім так!\n"
+                f"Кількість невдалих спроб: {riddle_attempts[user_id]}\n\n"
+                "Спробуй ще раз або подумай уважніше!"
             )
 
         return
