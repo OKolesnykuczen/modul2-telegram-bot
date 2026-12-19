@@ -1,9 +1,20 @@
+
+import os
 import telebot
 import random
 import json
+from dotenv import load_dotenv
 from telebot import types
 
-from config import BOT_TOKEN
+load_dotenv()
+
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+
+if not BOT_TOKEN:
+    raise RuntimeError(
+        "❌ Не знайдено BOT_TOKEN! Перевір, що файл .env існує "
+        "і містить рядок BOT_TOKEN=твій_токен"
+    )
 
 MINIAPP_URL = "https://okolesnykuczen.github.io/modul2-telegram-bot/miniapp/index.html"
 
@@ -70,11 +81,13 @@ MOOD_REPLIES = {
     "боюся": "Не бійся труднощів! 💪"
 }
 
+
 DEFAULT_REPLIES = [
     "Привіт, мандрівнику! Куди вирушаємо? 🗺️",
     "Скоро початок нової пригоди! 🚀",
     "Ти все зможеш! 🧭"
 ]
+
 
 HELP_TEXT = (
     "📜 Що вміє твій провідник:\n\n"
@@ -88,6 +101,7 @@ HELP_TEXT = (
     "/dice - кинути кубик"
 )
 
+
 QUEST_TASKS = [
     "Знайди стародавній храм! 🏛️",
     "Відшукай загублену карту! 🗺️",
@@ -95,6 +109,7 @@ QUEST_TASKS = [
     "Допоможи мандрівнику! 🧭",
     "Знайди таємничий артефакт! 💎"
 ]
+
 
 INVENTORY_POOL = [
     "Меч ⚔️",
@@ -104,6 +119,7 @@ INVENTORY_POOL = [
     "Смолоскип 🔥",
     "Компас 🧭"
 ]
+
 
 RIDDLES = [
     {
