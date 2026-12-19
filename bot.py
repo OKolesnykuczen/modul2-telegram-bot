@@ -1,26 +1,13 @@
 
-import os
 import telebot
 import random
 import json
-from dotenv import load_dotenv
 from telebot import types
 
-load_dotenv()
+from settings import BOT_TOKEN, MINIAPP_URL, USERS_DATA_FILE, BOT_MODE, mask_token
 
-BOT_TOKEN = os.getenv("BOT_TOKEN")
-
-if not BOT_TOKEN:
-    raise RuntimeError(
-        "❌ Не знайдено BOT_TOKEN! Перевір, що файл .env існує "
-        "і містить рядок BOT_TOKEN=твій_токен"
-    )
-
-MINIAPP_URL = "https://okolesnykuczen.github.io/modul2-telegram-bot/miniapp/index.html"
 
 bot = telebot.TeleBot(BOT_TOKEN)
-
-USERS_DATA_FILE = "users_data.json"
 
 riddle_attempts = {}
 
@@ -146,11 +133,12 @@ def handle_start(message):
     record = get_or_create_user(users_data, message)
 
     user_name = record["first_name"]
+    prefix = "[DEV] " if BOT_MODE == "dev" else ""
 
     if record["completed_quests"] > 0 or record["inventory"]:
         bot.send_message(
             message.chat.id,
-            f"З поверненням, {user_name}! 🗺️\n"
+            f"{prefix}З поверненням, {user_name}! 🗺️\n"
             f"Виконано квестів: {record['completed_quests']}\n"
             f"Предметів у наплічнику: {len(record['inventory'])}\n"
             "Радий знову бачити тебе, мандрівнику! 🧭"
@@ -158,7 +146,7 @@ def handle_start(message):
     else:
         bot.send_message(
             message.chat.id,
-            f"Вітаю у світі пригод, {user_name}! 🗺️\n"
+            f"{prefix}Вітаю у світі пригод, {user_name}! 🗺️\n"
             "Я твій мудрий провідник. Готовий до подорожі? 🧭"
         )
 
@@ -172,6 +160,13 @@ def handle_help(message):
 
 @bot.message_handler(commands=["app"])
 def handle_app(message):
+    if not MINIAPP_URL:
+        bot.send_message(
+            message.chat.id,
+            "Mini App URL не налаштовано у файлі .env."
+        )
+        return
+
     markup = types.ReplyKeyboardMarkup(
         resize_keyboard=True,
         one_time_keyboard=True
@@ -417,5 +412,8 @@ def handle_any_message(message):
 
 
 if __name__ == "__main__":
-    print("Бот запущений!")
+    print(
+        f"Бот запускається у режимі {BOT_MODE}, "
+        f"токен: {mask_token(BOT_TOKEN)}"
+    )
     bot.infinity_polling()
