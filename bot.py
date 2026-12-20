@@ -1,8 +1,17 @@
-
+import os
 import telebot
 import random
 import json
+from dotenv import load_dotenv
 from telebot import types
+
+load_dotenv()
+
+TREASURE_CODE = os.getenv("TREASURE_CODE")
+if not TREASURE_CODE:
+    raise RuntimeError("Не налаштовано TREASURE_CODE у файлі .env!")
+
+ADMIN_ID = os.getenv("ADMIN_ID")
 
 from settings import BOT_TOKEN, MINIAPP_URL, USERS_DATA_FILE, BOT_MODE, mask_token
 
@@ -48,6 +57,12 @@ def get_or_create_user(users_data, message):
     if "current_riddle" not in users_data[user_id]:
         users_data[user_id]["current_riddle"] = None
 
+    if "inventory" not in users_data[user_id]:
+        users_data[user_id]["inventory"] = []
+
+    if "state" not in users_data[user_id]:
+        users_data[user_id]["state"] = "idle"
+
     save_users_data(users_data)
 
     return users_data[user_id]
@@ -85,7 +100,9 @@ HELP_TEXT = (
     "/inventory - переглянути інвентар\n"
     "/progress - переглянути прогрес\n"
     "/riddle - отримати загадку\n"
-    "/dice - кинути кубик"
+    "/treasure - спробувати відкрити скарбницю\n"
+    "/dice - кинути кубик\n"
+    "/admin - адміністративна статистика"
 )
 
 
@@ -106,6 +123,9 @@ INVENTORY_POOL = [
     "Смолоскип 🔥",
     "Компас 🧭"
 ]
+
+
+TREASURE_ITEM = "Старовинний кубок королів 🏆"
 
 
 RIDDLES = [
@@ -203,6 +223,56 @@ def handle_quest(message):
         message.chat.id,
         f"🗺️ Твоє завдання:\n{task}\n\n"
         "Коли виконаєш завдання, надішли мені звіт!"
+    )
+
+
+@bot.message_handler(commands=["treasure"])
+def handle_treasure(message):
+    record = get_or_create_user(users_data, message)
+
+    if TREASURE_ITEM in record["inventory"]:
+        bot.send_message(
+            message.chat.id,
+            "🏆 Ти вже знайшов цей скарб! Він є у твоєму наплічнику."
+        )
+        return
+
+    record["state"] = "waiting_for_treasure_code"
+    save_users_data(users_data)
+
+    bot.send_message(
+        message.chat.id,
+        "🏛 Ти стоїш перед зачиненими воротами Стародавньої Скарбниці. "
+        "Назви таємне слово-пароль!"
+    )
+
+
+@bot.message_handler(commands=["admin"])
+def handle_admin(message):
+    user_id = str(message.from_user.id)
+
+    if not ADMIN_ID or user_id != ADMIN_ID:
+        bot.send_message(
+            message.chat.id,
+            "⛔ У вас немає прав доступу до цієї команди!"
+        )
+        return
+
+    user_names = [
+        record.get("first_name", "Без імені")
+        for record in users_data.values()
+    ]
+
+    names_text = "\n".join(f"- {name}" for name in user_names)
+
+    if not names_text:
+        names_text = "Користувачів поки немає."
+
+    bot.send_message(
+        message.chat.id,
+        "🔐 Адміністративна панель\n\n"
+        f"Зареєстровано користувачів: {len(users_data)}\n\n"
+        f"Список імен:\n{names_text}"
     )
 
 
@@ -341,6 +411,30 @@ def handle_any_message(message):
     record = get_or_create_user(users_data, message)
 
     user_id = str(message.from_user.id)
+
+    if record["state"] == "waiting_for_treasure_code":
+        user_answer = (message.text or "").strip().lower()
+
+        if user_answer == TREASURE_CODE.strip().lower():
+            if TREASURE_ITEM not in record["inventory"]:
+                record["inventory"].append(TREASURE_ITEM)
+
+            record["state"] = "idle"
+            save_users_data(users_data)
+
+            bot.send_message(
+                message.chat.id,
+                "🎉 Вітаю! Ти відкрив Стародавню Скарбницю!\n"
+                f"🏆 Твоя нагорода: {TREASURE_ITEM}\n\n"
+                "Скарб додано до твого наплічника!"
+            )
+        else:
+            bot.send_message(
+                message.chat.id,
+                "Замок навіть не ворухнувся. Пароль невірний, спробуй ще раз!"
+            )
+
+        return
 
     if (
         record["state"] == "waiting_for_riddle_answer"
