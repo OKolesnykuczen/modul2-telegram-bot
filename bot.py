@@ -5,6 +5,10 @@ import json
 from dotenv import load_dotenv
 from telebot import types
 
+from settings import BOT_TOKEN, MINIAPP_URL, BOT_MODE, mask_token
+import database as db
+
+
 load_dotenv()
 
 TREASURE_CODE = os.getenv("TREASURE_CODE")
@@ -13,59 +17,10 @@ if not TREASURE_CODE:
 
 ADMIN_ID = os.getenv("ADMIN_ID")
 
-from settings import BOT_TOKEN, MINIAPP_URL, USERS_DATA_FILE, BOT_MODE, mask_token
-
-
 bot = telebot.TeleBot(BOT_TOKEN)
+db.init_db()
 
 riddle_attempts = {}
-
-
-def load_users_data():
-    try:
-        with open(USERS_DATA_FILE, "r", encoding="utf-8") as file:
-            return json.load(file)
-    except FileNotFoundError:
-        return {}
-
-
-def save_users_data(users_data):
-    with open(USERS_DATA_FILE, "w", encoding="utf-8") as file:
-        json.dump(users_data, file, ensure_ascii=False, indent=2)
-
-
-users_data = load_users_data()
-
-
-def get_or_create_user(users_data, message):
-    user_id = str(message.from_user.id)
-
-    if user_id not in users_data:
-        users_data[user_id] = {
-            "first_name": message.from_user.first_name,
-            "state": "idle",
-            "completed_quests": 0,
-            "current_quest": None,
-            "inventory": [],
-            "solved_riddles": 0,
-            "current_riddle": None
-        }
-
-    if "solved_riddles" not in users_data[user_id]:
-        users_data[user_id]["solved_riddles"] = 0
-
-    if "current_riddle" not in users_data[user_id]:
-        users_data[user_id]["current_riddle"] = None
-
-    if "inventory" not in users_data[user_id]:
-        users_data[user_id]["inventory"] = []
-
-    if "state" not in users_data[user_id]:
-        users_data[user_id]["state"] = "idle"
-
-    save_users_data(users_data)
-
-    return users_data[user_id]
 
 
 def get_guide_title(completed_quests):
@@ -150,17 +105,22 @@ RIDDLES = [
 
 @bot.message_handler(commands=["start"])
 def handle_start(message):
-    record = get_or_create_user(users_data, message)
+    user_id = str(message.from_user.id)
+    record = db.get_or_create_user(
+        user_id,
+        message.from_user.first_name
+    )
+    inventory = db.get_inventory(user_id)
 
     user_name = record["first_name"]
     prefix = "[DEV] " if BOT_MODE == "dev" else ""
 
-    if record["completed_quests"] > 0 or record["inventory"]:
+    if record["completed_quests"] > 0 or inventory:
         bot.send_message(
             message.chat.id,
             f"{prefix}З поверненням, {user_name}! 🗺️\n"
             f"Виконано квестів: {record['completed_quests']}\n"
-            f"Предметів у наплічнику: {len(record['inventory'])}\n"
+            f"Предметів у наплічнику: {len(inventory)}\n"
             "Радий знову бачити тебе, мандрівнику! 🧭"
         )
     else:
@@ -169,8 +129,6 @@ def handle_start(message):
             f"{prefix}Вітаю у світі пригод, {user_name}! 🗺️\n"
             "Я твій мудрий провідник. Готовий до подорожі? 🧭"
         )
-
-    save_users_data(users_data)
 
 
 @bot.message_handler(commands=["help"])
@@ -210,14 +168,16 @@ def handle_app(message):
 
 @bot.message_handler(commands=["quest"])
 def handle_quest(message):
-    record = get_or_create_user(users_data, message)
+    user_id = str(message.from_user.id)
+    db.get_or_create_user(user_id, message.from_user.first_name)
 
     task = random.choice(QUEST_TASKS)
 
-    record["current_quest"] = task
-    record["state"] = "waiting_for_report"
-
-    save_users_data(users_data)
+    db.update_user(
+        user_id,
+        current_quest=task,
+        state="waiting_for_report"
+    )
 
     bot.send_message(
         message.chat.id,
@@ -228,17 +188,18 @@ def handle_quest(message):
 
 @bot.message_handler(commands=["treasure"])
 def handle_treasure(message):
-    record = get_or_create_user(users_data, message)
+    user_id = str(message.from_user.id)
+    db.get_or_create_user(user_id, message.from_user.first_name)
+    inventory = db.get_inventory(user_id)
 
-    if TREASURE_ITEM in record["inventory"]:
+    if TREASURE_ITEM in inventory:
         bot.send_message(
             message.chat.id,
             "🏆 Ти вже знайшов цей скарб! Він є у твоєму наплічнику."
         )
         return
 
-    record["state"] = "waiting_for_treasure_code"
-    save_users_data(users_data)
+    db.update_user(user_id, state="waiting_for_treasure_code")
 
     bot.send_message(
         message.chat.id,
@@ -258,10 +219,17 @@ def handle_admin(message):
         )
         return
 
-    user_names = [
-        record.get("first_name", "Без імені")
-        for record in users_data.values()
-    ]
+    conn = db.get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT first_name FROM users ORDER BY first_name"
+        ).fetchall()
+        user_names = [
+            row["first_name"] or "Без імені"
+            for row in rows
+        ]
+    finally:
+        conn.close()
 
     names_text = "\n".join(f"- {name}" for name in user_names)
 
@@ -271,18 +239,20 @@ def handle_admin(message):
     bot.send_message(
         message.chat.id,
         "🔐 Адміністративна панель\n\n"
-        f"Зареєстровано користувачів: {len(users_data)}\n\n"
+        f"Зареєстровано користувачів: {len(user_names)}\n\n"
         f"Список імен:\n{names_text}"
     )
 
 
 @bot.message_handler(commands=["inventory"])
 def handle_inventory(message):
-    record = get_or_create_user(users_data, message)
+    user_id = str(message.from_user.id)
+    db.get_or_create_user(user_id, message.from_user.first_name)
+    inventory = db.get_inventory(user_id)
 
-    if record["inventory"]:
+    if inventory:
         inventory_text = "\n".join(
-            f"- {item}" for item in record["inventory"]
+            f"- {item}" for item in inventory
         )
     else:
         inventory_text = "Твій наплічник поки порожній."
@@ -295,16 +265,32 @@ def handle_inventory(message):
 
 @bot.message_handler(commands=["progress"])
 def handle_progress(message):
-    record = get_or_create_user(users_data, message)
+    user_id = str(message.from_user.id)
+    record = db.get_or_create_user(
+        user_id,
+        message.from_user.first_name
+    )
 
+    inventory = db.get_inventory(user_id)
+    history = db.get_quest_history(user_id)
     guide_title = get_guide_title(record["completed_quests"])
 
-    if record["inventory"]:
+    if inventory:
         items_str = "\n".join(
-            f"- {item}" for item in record["inventory"]
+            f"- {item}" for item in inventory
         )
     else:
         items_str = "поки порожньо"
+
+    if history:
+        history_lines = []
+        for quest in history[:3]:
+            history_lines.append(
+                f"- {quest['quest_text']} ({quest['completed_at']})"
+            )
+        history_text = "\n".join(history_lines)
+    else:
+        history_text = "Поки немає завершених квестів."
 
     bot.send_message(
         message.chat.id,
@@ -313,26 +299,25 @@ def handle_progress(message):
         f"🏅 Звання: {guide_title}\n"
         f"Виконано квестів: {record['completed_quests']}\n"
         f"Розгадано загадок: {record['solved_riddles']}\n\n"
-        f"🎒 Наплічник:\n{items_str}"
+        f"🎒 Наплічник:\n{items_str}\n\n"
+        f"📜 Останні виконані квести:\n{history_text}"
     )
-
-    save_users_data(users_data)
 
 
 @bot.message_handler(commands=["riddle"])
 def handle_riddle(message):
-    record = get_or_create_user(users_data, message)
-
     user_id = str(message.from_user.id)
+    db.get_or_create_user(user_id, message.from_user.first_name)
 
     riddle_attempts[user_id] = 0
-
     riddle = random.choice(RIDDLES)
 
-    record["current_riddle"] = riddle
-    record["state"] = "waiting_for_riddle_answer"
-
-    save_users_data(users_data)
+    db.update_user(
+        user_id,
+        current_riddle_question=riddle["question"],
+        current_riddle_answer=riddle["answer"],
+        state="waiting_for_riddle_answer"
+    )
 
     bot.send_message(
         message.chat.id,
@@ -355,16 +340,34 @@ def handle_web_app_data(message):
     try:
         payload = json.loads(message.web_app_data.data)
 
-        record = get_or_create_user(users_data, message)
+        user_id = str(message.from_user.id)
+        record = db.get_or_create_user(
+            user_id,
+            message.from_user.first_name
+        )
 
         if payload.get("type") == "quest":
-            task = payload.get("task", "")
+            task = str(payload.get("task", "")).strip()
+
+            if not task:
+                bot.send_message(
+                    message.chat.id,
+                    "Не вдалося зарахувати квест: назва завдання порожня."
+                )
+                return
+
+            new_total = record["completed_quests"] + 1
+            db.update_user(
+                user_id,
+                completed_quests=new_total
+            )
+            db.add_quest_history(user_id, task)
 
             bot.send_message(
                 message.chat.id,
                 f"🎯 Провідник отримав твоє завдання!\n\n"
                 f"Твій квест:\n«{task}»\n\n"
-                "Гарної подорожі, мандрівнику! 🧭"
+                "Квест зараховано до прогресу! Гарної подорожі! 🧭"
             )
 
         elif payload.get("type") == "inventory":
@@ -373,15 +376,14 @@ def handle_web_app_data(message):
             if not isinstance(items, list):
                 raise ValueError("Неправильний формат інвентарю")
 
-            record["inventory"] = [
-                str(item) for item in items
-            ]
+            for item in items:
+                db.add_inventory_item(user_id, str(item))
 
-            save_users_data(users_data)
+            inventory = db.get_inventory(user_id)
 
-            if record["inventory"]:
+            if inventory:
                 inventory_text = "\n".join(
-                    f"- {item}" for item in record["inventory"]
+                    f"- {item}" for item in inventory
                 )
             else:
                 inventory_text = "Наплічник поки порожній."
@@ -408,19 +410,20 @@ def handle_web_app_data(message):
 
 @bot.message_handler(func=lambda message: True)
 def handle_any_message(message):
-    record = get_or_create_user(users_data, message)
-
     user_id = str(message.from_user.id)
+    record = db.get_or_create_user(
+        user_id,
+        message.from_user.first_name
+    )
+
+    user_text = (message.text or "").strip()
 
     if record["state"] == "waiting_for_treasure_code":
-        user_answer = (message.text or "").strip().lower()
+        user_answer = user_text.lower()
 
         if user_answer == TREASURE_CODE.strip().lower():
-            if TREASURE_ITEM not in record["inventory"]:
-                record["inventory"].append(TREASURE_ITEM)
-
-            record["state"] = "idle"
-            save_users_data(users_data)
+            db.add_inventory_item(user_id, TREASURE_ITEM)
+            db.update_user(user_id, state="idle")
 
             bot.send_message(
                 message.chat.id,
@@ -438,28 +441,30 @@ def handle_any_message(message):
 
     if (
         record["state"] == "waiting_for_riddle_answer"
-        and record["current_riddle"]
+        and record["current_riddle_answer"]
     ):
-        user_answer = (message.text or "").strip().lower()
-        correct_answer = record["current_riddle"]["answer"].strip().lower()
+        user_answer = user_text.lower()
+        correct_answer = record["current_riddle_answer"].strip().lower()
 
         if user_answer == correct_answer:
             attempt_number = riddle_attempts.get(user_id, 0) + 1
+            solved_total = record["solved_riddles"] + 1
 
-            record["solved_riddles"] += 1
-            record["current_riddle"] = None
-            record["state"] = "idle"
+            db.update_user(
+                user_id,
+                solved_riddles=solved_total,
+                current_riddle_question=None,
+                current_riddle_answer=None,
+                state="idle"
+            )
 
             riddle_attempts.pop(user_id, None)
-
-            save_users_data(users_data)
 
             bot.send_message(
                 message.chat.id,
                 f"🎉 Вітаю! Ти вгадав загадку з {attempt_number}-ї спроби!\n\n"
-                f"Розгадано загадок загалом: {record['solved_riddles']}"
+                f"Розгадано загадок загалом: {solved_total}"
             )
-
         else:
             riddle_attempts[user_id] = riddle_attempts.get(user_id, 0) + 1
 
@@ -474,25 +479,28 @@ def handle_any_message(message):
 
     if record["state"] == "waiting_for_report" and record["current_quest"]:
         finished_task = record["current_quest"]
+        completed_total = record["completed_quests"] + 1
 
-        record["completed_quests"] += 1
-        record["current_quest"] = None
-        record["state"] = "idle"
-
-        save_users_data(users_data)
+        db.update_user(
+            user_id,
+            completed_quests=completed_total,
+            current_quest=None,
+            state="idle"
+        )
+        db.add_quest_history(user_id, finished_task)
 
         bot.send_message(
             message.chat.id,
             f"🎉 Чудова робота!\n"
             f"Квест виконано:\n{finished_task}\n\n"
-            f"Загалом виконано квестів: {record['completed_quests']}"
+            f"Загалом виконано квестів: {completed_total}"
         )
         return
 
-    user_text = (message.text or "").lower()
+    lower_text = user_text.lower()
 
     for mood in MOOD_REPLIES:
-        if mood in user_text:
+        if mood in lower_text:
             bot.send_message(
                 message.chat.id,
                 MOOD_REPLIES[mood]
